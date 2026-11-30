@@ -990,6 +990,11 @@ final class BarController: NSObject, NSTouchBarDelegate {
     func tick() {
         // Tant que notre barre est ouverte, on prévient MacBar de ne pas reprendre la bande
         if bar.isVisible { Self.postToMacBar("fr.macbar.pause") }
+        // État pour le bouton ✳︎ que MacBar dessine dans la bande de droite
+        let state = permission != nil ? "perm"
+            : (finishedUntil.map { Date() < $0 } == true ? "done" : (snap.current?.isWorking == true ? "work" : "idle"))
+        DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("fr.macbar.claude"), object: nil,
+                                                                     userInfo: ["state": state], deliverImmediately: true)
         statusView.needsDisplay = true
         sessionView.needsDisplay = true
     }

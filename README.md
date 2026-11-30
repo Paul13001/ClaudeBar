@@ -16,7 +16,7 @@ Une petite app pour la **Touch Bar** des MacBook Pro qui affiche ce que fait **C
 - **Boutons d'autorisation** : Oui, Toujours ou Non, directement sur la Touch Bar.
 - **Alerte « Claude a fini »**, avec ou sans son.
 - **Raccourci ⌃⌥C** (Control + Option + C) : ouvre ClaudeBar sur la Touch Bar de n'importe où.
-- **Avec [MacBar](https://github.com/Paul13001/MacBar)** : macOS n'accepte le bouton que d'une seule app dans la bande de droite. ClaudeBar laisse cette place à MacBar et s'ouvre avec ⌃⌥C ou son menu ✳︎.
+- **Avec [MacBar](https://github.com/Paul13001/MacBar)** : macOS n'accepte le bouton que d'une seule app dans la bande de droite, alors MacBar y affiche deux boutons côte à côte : ✳︎ pour ClaudeBar (jaune = autorisation, vert = fini) et la température pour MacBar.
 - **Menu ✳︎** dans la barre des menus : coûts estimés (aujourd'hui, 7 jours, 30 jours), ouverture d'un projet récent dans Claude Code, lancement au démarrage.
 
 ## Installation
