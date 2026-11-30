@@ -897,7 +897,7 @@ final class BarController: NSObject, NSTouchBarDelegate {
     static let close = NSTouchBarItem.Identifier("fr.claudebar.close")
     static let macbar = NSTouchBarItem.Identifier("fr.claudebar.macbar")
 
-    static let homePage: [NSTouchBarItem.Identifier] = [close, logo, status, context, session, quick1, quick2, openCmds, macbar]
+    static let homePage: [NSTouchBarItem.Identifier] = [close, logo, status, context, session, quick1, quick2, openCmds]
     static let cmdPage: [NSTouchBarItem.Identifier] = [close, back, target, cmdList]
     static let permPage: [NSTouchBarItem.Identifier] = [close, permInfo, permYes, permAlways, permNo]
 
@@ -905,9 +905,14 @@ final class BarController: NSObject, NSTouchBarDelegate {
     let commands = CommandStore()
     private var trayItem: NSCustomTouchBarItem!
     private let trayButton = NSButton(title: "", target: nil, action: nil)
-    private let statusView = StatusView(width: 225)
+    /// Bouton de MacBar, hébergé ici car macOS n'affiche le bouton que d'une seule app dans la bande de droite.
+    private let macButton = NSButton(title: "", target: nil, action: nil)
+    private var macLastSeen: Date?
+    private lazy var compactWidths: [NSLayoutConstraint] = [
+        trayButton.widthAnchor.constraint(equalToConstant: 26), macButton.widthAnchor.constraint(equalToConstant: 46)]
+    private let statusView = StatusView(width: 255)
     private let contextView = ContextView(width: 150)
-    private let sessionView = SessionView(width: 165)
+    private let sessionView = SessionView(width: 180)
     private let quickButtons = [NSButton(title: "", target: nil, action: nil), NSButton(title: "", target: nil, action: nil)]
     private let targetLabel = NSTextField(labelWithString: "")
     private let cmdStack = NSStackView()
@@ -927,7 +932,15 @@ final class BarController: NSObject, NSTouchBarDelegate {
         trayButton.bezelColor = NSColor(white: 0.22, alpha: 1)
         trayButton.imagePosition = .imageLeading
         trayItem = NSCustomTouchBarItem(identifier: Self.tray)
-        trayItem.view = trayButton
+        macButton.target = self
+        macButton.action = #selector(openMacBar)
+        macButton.bezelColor = NSColor(white: 0.22, alpha: 1)
+        macButton.isHidden = true
+        let trayStack = NSStackView(views: [trayButton, macButton])
+        trayStack.spacing = 2
+        trayItem.view = trayStack
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(macBarStatus(_:)),
+                                                            name: NSNotification.Name("fr.macbar.status"), object: nil)
         updateTray()
 
         for (i, b) in quickButtons.enumerated() {
@@ -981,6 +994,7 @@ final class BarController: NSObject, NSTouchBarDelegate {
 
     /// Appelé chaque seconde : fait vivre le statut et le compte à rebours.
     func tick() {
+        checkMacBar()
         statusView.needsDisplay = true
         sessionView.needsDisplay = true
     }
@@ -1025,13 +1039,17 @@ final class BarController: NSObject, NSTouchBarDelegate {
         trayButton.image = sparkImage(size: 15, liveDot: snap.current?.isWorking == true && snap.isLive)
         let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         func title(_ s: String) { trayButton.attributedTitle = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: NSColor.white]) }
+        let compact = !macButton.isHidden
+        compactWidths.forEach { $0.isActive = compact }
+        if compact { trayButton.attributedTitle = NSAttributedString(string: "") }
         if permission != nil {
-            trayButton.bezelColor = .systemOrange; title(" 🔐 Autoriser ?"); return
+            trayButton.bezelColor = .systemOrange; if !compact { title(" 🔐 Autoriser ?") }; return
         }
         if let until = finishedUntil, Date() < until {
-            trayButton.bezelColor = Theme.green.withAlphaComponent(0.45); title(" ✓ fini"); return
+            trayButton.bezelColor = Theme.green.withAlphaComponent(0.45); if !compact { title(" ✓ fini") }; return
         }
         trayButton.bezelColor = NSColor(white: 0.22, alpha: 1)
+        if compact { return }
         if let s = snap.session { title(" " + Fmt.duration(s.end.timeIntervalSinceNow)) } else { title("") }
     }
 
@@ -1054,6 +1072,20 @@ final class BarController: NSObject, NSTouchBarDelegate {
         } else {
             Self.postMacBar()
         }
+    }
+    /// MacBar envoie son résumé (« 48° · 12 % ») toutes les 2 s.
+    @objc private func macBarStatus(_ n: Notification) {
+        guard let title = (n.userInfo?["short"] ?? n.userInfo?["title"]) as? String else { return }
+        macLastSeen = Date()
+        let hot = n.userInfo?["hot"] as? Bool ?? false
+        macButton.bezelColor = hot ? Theme.red.withAlphaComponent(0.6) : NSColor(white: 0.22, alpha: 1)
+        macButton.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.white])
+        if macButton.isHidden { macButton.isHidden = false; updateTray() }
+    }
+    /// Cache le bouton 🌡 si MacBar ne donne plus de nouvelles.
+    private func checkMacBar() {
+        if let t = macLastSeen, Date().timeIntervalSince(t) > 8 { macButton.isHidden = true; macLastSeen = nil; updateTray() }
     }
     private static func postMacBar() {
         DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("fr.macbar.present"), object: nil,
@@ -1163,12 +1195,6 @@ final class BarController: NSObject, NSTouchBarDelegate {
                              target: self, action: #selector(dismiss))
             b.bezelColor = NSColor(white: 0.30, alpha: 1)
             b.widthAnchor.constraint(equalToConstant: 44).isActive = true
-            item.view = b
-        case Self.macbar:
-            guard FileManager.default.fileExists(atPath: "/Applications/MacBar.app") else { return nil }
-            let b = NSButton(image: NSImage(systemSymbolName: "thermometer.medium", accessibilityDescription: "MacBar")!,
-                             target: self, action: #selector(openMacBar))
-            b.bezelColor = NSColor(white: 0.30, alpha: 1)
             item.view = b
         case Self.logo:
             let b = NSButton(image: sparkImage(size: 20), target: self, action: #selector(bringClaudeToFront))
@@ -1753,9 +1779,9 @@ func renderPreview(to path: String) {
     let close = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)!, target: nil, action: nil)
     close.isBordered = false; close.contentTintColor = .lightGray
     let logo = NSButton(image: sparkImage(size: 20), target: nil, action: nil); logo.isBordered = false
-    let st = StatusView(width: 225); st.snap = s
+    let st = StatusView(width: 255); st.snap = s
     let cx = ContextView(width: 150); cx.snap = s
-    let se = SessionView(width: 165); se.snap = s
+    let se = SessionView(width: 180); se.snap = s
     func btn(_ t: String) -> NSButton { let b = NSButton(title: t, target: nil, action: nil); b.bezelColor = Theme.orange.withAlphaComponent(0.55); return b }
     let q1 = btn(cmds.commands.first?.label ?? "—"), q2 = btn(cmds.commands.dropFirst().first?.label ?? "—")
     let more = NSButton(image: NSImage(systemSymbolName: "ellipsis.circle.fill", accessibilityDescription: nil)!, target: nil, action: nil)
@@ -1812,9 +1838,9 @@ func renderDemo(to path: String) {
     let orange = Theme.orange.withAlphaComponent(0.55)
 
     func home(_ s: Snapshot, waiting: Bool = false, compact: Bool = false, blink: Bool = true) -> [NSView] {
-        let st = StatusView(width: 225); st.snap = s; st.waitingPermission = waiting
+        let st = StatusView(width: 255); st.snap = s; st.waitingPermission = waiting
         let cx = ContextView(width: 150); cx.snap = s
-        let se = SessionView(width: 165); se.snap = s
+        let se = SessionView(width: 180); se.snap = s
         let q2 = compact ? button("🧹 /compact", Theme.red.withAlphaComponent(0.7)) : button("🔁 Réessaie", orange)
         return [icon("xmark.circle.fill"), logo(), st, cx, se, button("▶︎ Oui, continue", orange), q2,
                 icon("ellipsis.circle.fill", .white)]

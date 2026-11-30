@@ -15,7 +15,7 @@ Une petite app pour la **Touch Bar** des MacBook Pro qui affiche ce que fait **C
 - **Envoyer la sélection** : surligne une erreur n'importe où, puis « Explique » ou « Corrige ».
 - **Boutons d'autorisation** : Oui, Toujours ou Non, directement sur la Touch Bar.
 - **Alerte « Claude a fini »**, avec ou sans son.
-- **🌡 MacBar** : si [MacBar](https://github.com/Paul13001/MacBar) est installée, un bouton 🌡 ouvre sa barre (température, CPU, mémoire…).
+- **Avec [MacBar](https://github.com/Paul13001/MacBar)** : macOS n'affiche le bouton que d'une seule app dans la bande de droite, donc ClaudeBar y affiche deux boutons séparés, ✳︎ pour ClaudeBar et la température pour MacBar.
 - **Menu ✳︎** dans la barre des menus : coûts estimés (aujourd'hui, 7 jours, 30 jours), ouverture d'un projet récent dans Claude Code, lancement au démarrage.
 
 ## Installation
