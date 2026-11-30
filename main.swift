@@ -3,6 +3,7 @@
 // Aucun réseau, aucun jeton de connexion.
 
 import AppKit
+import ImageIO
 import ServiceManagement
 import UserNotifications
 import Darwin
@@ -1733,8 +1734,132 @@ func renderPreview(to path: String) {
     if let t = s.current { print("En cours: \(t.project) working=\(t.isWorking) tool=\(t.lastTool ?? "-") ctx=\(t.contextTokens)") }
 }
 
+/// Rend une animation GIF de démo (scénario fictif dessiné avec les vraies vues de la barre).
+func renderDemo(to path: String) {
+    let W: CGFloat = 1040, H: CGFloat = 104, scale: CGFloat = 2
+    let now = Date()
+    let session = Session(start: now.addingTimeInterval(-2.2 * 3600), end: now.addingTimeInterval(2.8 * 3600),
+                          last: now)
+    func snap(working: Bool, since: TimeInterval, tool: String?, ctx: Int, finished: Bool = false) -> Snapshot {
+        var s = Snapshot(); s.loaded = true; s.session = session
+        var t = TurnState(file: URL(fileURLWithPath: "/demo"), project: "site_atelier")
+        t.model = "claude-opus-5-5"; t.contextTokens = ctx; t.lastTool = tool
+        t.turnStart = now.addingTimeInterval(-since); t.lastActivity = now
+        if finished { t.finishedAt = now.addingTimeInterval(-5) }
+        s.current = t
+        return s
+    }
+    /// Bouton dessiné à la main (les NSButton perdent leur couleur hors écran).
+    final class Pill: TBView {
+        let title: NSAttributedString, color: NSColor?
+        init(_ title: NSAttributedString, color: NSColor?, minW: CGFloat) {
+            self.title = title; self.color = color
+            super.init(width: max(minW, ceil(title.size().width) + 28))
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func draw(_ dirtyRect: NSRect) {
+            if let c = color { card(color: c) }
+            let sz = title.size()
+            title.draw(at: NSPoint(x: color == nil ? 0 : (bounds.width - sz.width) / 2, y: (bounds.height - sz.height) / 2))
+        }
+    }
+    func button(_ title: String, _ color: NSColor, size: CGFloat = 13, minW: CGFloat = 0) -> NSView {
+        Pill(NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold),
+                                                            .foregroundColor: NSColor.white]), color: color, minW: minW)
+    }
+    func icon(_ name: String, _ tint: NSColor = .lightGray) -> NSButton {
+        let b = NSButton(image: NSImage(systemSymbolName: name, accessibilityDescription: nil)!, target: nil, action: nil)
+        b.isBordered = false; b.contentTintColor = tint; return b
+    }
+    func logo() -> NSButton { let b = NSButton(image: sparkImage(size: 20), target: nil, action: nil); b.isBordered = false; return b }
+    let orange = Theme.orange.withAlphaComponent(0.55)
+
+    func home(_ s: Snapshot, waiting: Bool = false, compact: Bool = false, blink: Bool = true) -> [NSView] {
+        let st = StatusView(width: 255); st.snap = s; st.waitingPermission = waiting
+        let cx = ContextView(width: 150); cx.snap = s
+        let se = SessionView(width: 180); se.snap = s
+        let q2 = compact ? button("🧹 /compact", Theme.red.withAlphaComponent(0.7)) : button("🔁 Réessaie", orange)
+        return [icon("xmark.circle.fill"), logo(), st, cx, se, button("▶︎ Oui, continue", orange), q2,
+                icon("ellipsis.circle.fill", .white)]
+    }
+    func permission(pressed: Bool) -> [NSView] {
+        let attr = NSMutableAttributedString(string: "🔐 Claude veut utiliser ", attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: Theme.dim])
+        attr.append(NSAttributedString(string: "Bash", attributes: [
+            .font: NSFont.systemFont(ofSize: 14, weight: .bold), .foregroundColor: NSColor.white]))
+        attr.append(NSAttributedString(string: "  ·  site_atelier", attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: Theme.dim]))
+        let l = Pill(attr, color: nil, minW: 0)
+        return [icon("xmark.circle.fill"), l,
+                button("✅ Oui", pressed ? Theme.green : Theme.green.withAlphaComponent(0.75), size: 14, minW: 120),
+                button("♾ Toujours", NSColor.systemBlue.withAlphaComponent(0.7), size: 14, minW: 120),
+                button("⛔️ Non", Theme.red.withAlphaComponent(0.75), size: 14, minW: 120)]
+    }
+    func commands() -> [NSView] {
+        var v: [NSView] = [icon("xmark.circle.fill"), icon("chevron.left", .white)]
+        for t in ["👍 Oui", "✅ C'est bon", "➡️ Ensuite ?", "📝 Résumé", "🧑‍🎓 Plus simple", "📋 Explique la sélection"] {
+            v.append(button(t, orange))
+        }
+        v.append(button("⏹ Stop", NSColor(srgbRed: 0.55, green: 0.22, blue: 0.2, alpha: 1)))
+        return v
+    }
+
+    // (vues, légende, durée)
+    var scenes: [([NSView], String, Double)] = []
+    let tools: [String?] = [nil, "Read", "Read", "Edit", "Edit", "Bash"]
+    for (i, tool) in tools.enumerated() {
+        scenes.append((home(snap(working: true, since: 64 + Double(i) * 15, tool: tool, ctx: 312_000 + i * 9_000)),
+                       "Claude travaille : tu vois ce qu'il fait, depuis combien de temps, et ton contexte", 0.7))
+    }
+    scenes.append((permission(pressed: false), "Il demande une autorisation : réponds directement sur la Touch Bar", 1.6))
+    scenes.append((permission(pressed: true), "Il demande une autorisation : réponds directement sur la Touch Bar", 0.6))
+    scenes.append((home(snap(working: true, since: 170, tool: "Bash", ctx: 371_000)),
+                   "Il demande une autorisation : réponds directement sur la Touch Bar", 0.8))
+    scenes.append((home(snap(working: false, since: 200, tool: "Bash", ctx: 380_000, finished: true)),
+                   "Réponse prête : une alerte te prévient", 2.0))
+    scenes.append((commands(), "⋯ : tes demandes habituelles en un tap", 2.4))
+    for (i, ctx) in [690_000, 760_000, 830_000].enumerated() {
+        scenes.append((home(snap(working: false, since: 200, tool: nil, ctx: ctx, finished: true), compact: ctx >= 800_000),
+                       "Contexte presque plein : le bouton /compact apparaît", i == 2 ? 2.6 : 0.6))
+    }
+
+    guard let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL,
+                                                     "com.compuserve.gif" as CFString, scenes.count, nil) else { return }
+    CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+    for (views, caption, delay) in scenes {
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: W, height: H))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = NSColor(white: 0.09, alpha: 1).cgColor
+        root.appearance = NSAppearance(named: .darkAqua)
+        let bar = NSView(frame: NSRect(x: 18, y: 14, width: W - 36, height: 40))
+        bar.wantsLayer = true; bar.layer?.backgroundColor = NSColor.black.cgColor; bar.layer?.cornerRadius = 8
+        root.addSubview(bar)
+        let stack = NSStackView(views: views); stack.spacing = 8
+        stack.frame = NSRect(x: 8, y: 5, width: bar.bounds.width - 16, height: 30)
+        stack.setHuggingPriority(.defaultLow, for: .horizontal)
+        stack.distribution = .gravityAreas
+        bar.addSubview(stack)
+        let cap = NSTextField(labelWithString: caption)
+        cap.font = NSFont.systemFont(ofSize: 17, weight: .semibold); cap.textColor = NSColor(white: 0.92, alpha: 1)
+        cap.frame = NSRect(x: 20, y: 66, width: W - 40, height: 24)
+        root.addSubview(cap)
+        root.layoutSubtreeIfNeeded()
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(W * scale), pixelsHigh: Int(H * scale),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = root.bounds.size
+        root.cacheDisplay(in: root.bounds, to: rep)
+        if let img = rep.cgImage {
+            CGImageDestinationAddImage(dest, img, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]] as CFDictionary)
+        }
+    }
+    print(CGImageDestinationFinalize(dest) ? "GIF → \(path)" : "échec GIF")
+}
+
 let args = CommandLine.arguments
-if let i = args.firstIndex(of: "--preview"), i + 1 < args.count {
+if let i = args.firstIndex(of: "--demo"), i + 1 < args.count {
+    renderDemo(to: args[i + 1])
+} else if let i = args.firstIndex(of: "--preview"), i + 1 < args.count {
     renderPreview(to: args[i + 1])
 } else if args.contains("--dump") {
     dump()

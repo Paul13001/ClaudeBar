@@ -2,7 +2,9 @@
 
 Une petite app pour la **Touch Bar** des MacBook Pro qui affiche ce que fait **Claude Code** en direct et permet de lui répondre sans toucher au clavier.
 
-![Aperçu](apercu-touchbar.png)
+![Démo de ClaudeBar](demo.gif)
+
+<sub>Animation générée avec les vraies vues de l'app sur un scénario d'exemple (`ClaudeBar --demo demo.gif`).</sub>
 
 ## Ce qu'elle fait
 
