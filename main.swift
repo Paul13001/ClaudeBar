@@ -895,8 +895,9 @@ final class BarController: NSObject, NSTouchBarDelegate {
     static let permAlways = NSTouchBarItem.Identifier("fr.claudebar.permalways")
     static let permNo = NSTouchBarItem.Identifier("fr.claudebar.permno")
     static let close = NSTouchBarItem.Identifier("fr.claudebar.close")
+    static let macbar = NSTouchBarItem.Identifier("fr.claudebar.macbar")
 
-    static let homePage: [NSTouchBarItem.Identifier] = [close, logo, status, context, session, quick1, quick2, openCmds]
+    static let homePage: [NSTouchBarItem.Identifier] = [close, logo, status, context, session, quick1, quick2, openCmds, macbar]
     static let cmdPage: [NSTouchBarItem.Identifier] = [close, back, target, cmdList]
     static let permPage: [NSTouchBarItem.Identifier] = [close, permInfo, permYes, permAlways, permNo]
 
@@ -904,9 +905,9 @@ final class BarController: NSObject, NSTouchBarDelegate {
     let commands = CommandStore()
     private var trayItem: NSCustomTouchBarItem!
     private let trayButton = NSButton(title: "", target: nil, action: nil)
-    private let statusView = StatusView(width: 255)
+    private let statusView = StatusView(width: 225)
     private let contextView = ContextView(width: 150)
-    private let sessionView = SessionView(width: 180)
+    private let sessionView = SessionView(width: 165)
     private let quickButtons = [NSButton(title: "", target: nil, action: nil), NSButton(title: "", target: nil, action: nil)]
     private let targetLabel = NSTextField(labelWithString: "")
     private let cmdStack = NSStackView()
@@ -956,6 +957,9 @@ final class BarController: NSObject, NSTouchBarDelegate {
         bar.delegate = self
         bar.defaultItemIdentifiers = Self.homePage
 
+        // MacBar (l'autre app) peut demander d'ouvrir ClaudeBar
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(present),
+                                                            name: NSNotification.Name("fr.claudebar.present"), object: nil)
         PrivateTouchBar.showCloseBox(true)
         PrivateTouchBar.addSystemTrayItem(trayItem)
         PrivateTouchBar.setControlStripPresence(Self.tray, true)
@@ -1040,6 +1044,21 @@ final class BarController: NSObject, NSTouchBarDelegate {
     @objc func presentCommands() { showCommands(); present() }
     @objc private func showCommands() { updateTarget(); bar.defaultItemIdentifiers = Self.cmdPage }
     @objc private func showHome() { bar.defaultItemIdentifiers = Self.homePage }
+    /// Passe à MacBar (une seule app peut avoir son bouton dans la bande de droite).
+    @objc private func openMacBar() {
+        if NSRunningApplication.runningApplications(withBundleIdentifier: "fr.macbar.app").isEmpty {
+            let url = URL(fileURLWithPath: "/Applications/MacBar.app")
+            guard FileManager.default.fileExists(atPath: url.path) else { NSSound.beep(); return }
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Self.postMacBar() }
+        } else {
+            Self.postMacBar()
+        }
+    }
+    private static func postMacBar() {
+        DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("fr.macbar.present"), object: nil,
+                                                                     userInfo: nil, deliverImmediately: true)
+    }
     /// Referme la barre et rend la Touch Bar normale (le bouton reste dans la bande de droite).
     @objc func dismiss() {
         if bar.defaultItemIdentifiers != Self.permPage { bar.defaultItemIdentifiers = Self.homePage }
@@ -1145,15 +1164,21 @@ final class BarController: NSObject, NSTouchBarDelegate {
             b.bezelColor = NSColor(white: 0.30, alpha: 1)
             b.widthAnchor.constraint(equalToConstant: 44).isActive = true
             item.view = b
+        case Self.macbar:
+            guard FileManager.default.fileExists(atPath: "/Applications/MacBar.app") else { return nil }
+            let b = NSButton(image: NSImage(systemSymbolName: "thermometer.medium", accessibilityDescription: "MacBar")!,
+                             target: self, action: #selector(openMacBar))
+            b.bezelColor = NSColor(white: 0.30, alpha: 1)
+            item.view = b
         case Self.logo:
             let b = NSButton(image: sparkImage(size: 20), target: self, action: #selector(bringClaudeToFront))
             b.isBordered = false
             item.view = b
         case Self.status: item.view = statusView
-        case Self.context: item.view = contextView; item.visibilityPriority = .low
+        case Self.context: item.view = contextView
         case Self.session: item.view = sessionView
         case Self.quick1: item.view = quickButtons[0]
-        case Self.quick2: item.view = quickButtons[1]; item.visibilityPriority = .low
+        case Self.quick2: item.view = quickButtons[1]
         case Self.openCmds:
             let b = NSButton(image: NSImage(systemSymbolName: "ellipsis.circle.fill", accessibilityDescription: "Commandes")!,
                              target: self, action: #selector(showCommands))
@@ -1728,9 +1753,9 @@ func renderPreview(to path: String) {
     let close = NSButton(image: NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)!, target: nil, action: nil)
     close.isBordered = false; close.contentTintColor = .lightGray
     let logo = NSButton(image: sparkImage(size: 20), target: nil, action: nil); logo.isBordered = false
-    let st = StatusView(width: 255); st.snap = s
+    let st = StatusView(width: 225); st.snap = s
     let cx = ContextView(width: 150); cx.snap = s
-    let se = SessionView(width: 180); se.snap = s
+    let se = SessionView(width: 165); se.snap = s
     func btn(_ t: String) -> NSButton { let b = NSButton(title: t, target: nil, action: nil); b.bezelColor = Theme.orange.withAlphaComponent(0.55); return b }
     let q1 = btn(cmds.commands.first?.label ?? "—"), q2 = btn(cmds.commands.dropFirst().first?.label ?? "—")
     let more = NSButton(image: NSImage(systemSymbolName: "ellipsis.circle.fill", accessibilityDescription: nil)!, target: nil, action: nil)
@@ -1787,9 +1812,9 @@ func renderDemo(to path: String) {
     let orange = Theme.orange.withAlphaComponent(0.55)
 
     func home(_ s: Snapshot, waiting: Bool = false, compact: Bool = false, blink: Bool = true) -> [NSView] {
-        let st = StatusView(width: 255); st.snap = s; st.waitingPermission = waiting
+        let st = StatusView(width: 225); st.snap = s; st.waitingPermission = waiting
         let cx = ContextView(width: 150); cx.snap = s
-        let se = SessionView(width: 180); se.snap = s
+        let se = SessionView(width: 165); se.snap = s
         let q2 = compact ? button("🧹 /compact", Theme.red.withAlphaComponent(0.7)) : button("🔁 Réessaie", orange)
         return [icon("xmark.circle.fill"), logo(), st, cx, se, button("▶︎ Oui, continue", orange), q2,
                 icon("ellipsis.circle.fill", .white)]
