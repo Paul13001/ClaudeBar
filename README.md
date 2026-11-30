@@ -8,6 +8,8 @@ Une petite app pour la **Touch Bar** des MacBook Pro qui affiche ce que fait **C
 
 ## Ce qu'elle fait
 
+- **Barre d'accueil** : statut, jauge de contexte, session de 5 h, **activité du jour** (réponses et tokens) et **modèle** utilisé. Le bouton **Commande** à droite ouvre la liste des commandes.
+
 - **Statut en direct** : Claude travaille (depuis combien de temps, quel outil), a fini, ou attend ton autorisation.
 - **Jauge de contexte** : verte, orange, puis rouge. À 80 %, une notification apparaît et un bouton `🧹 /compact` remplace « Réessaie ».
 - **Session de 5 h** : un anneau et le temps avant la remise à zéro.

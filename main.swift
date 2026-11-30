@@ -772,7 +772,8 @@ final class ContextView: TBView {
         let limit = contextLimit(t.model)
         let f = min(1, Double(t.contextTokens) / Double(limit))
         let color = f < 0.5 ? Theme.green : (f < 0.8 ? NSColor.systemOrange : Theme.red)
-        text("CONTEXTE", NSPoint(x: 9, y: 15.5), size: 9, weight: .bold, color: Theme.dim)
+        text(f >= 0.8 ? "▸ /COMPACT" : "CONTEXTE", NSPoint(x: 9, y: 15.5), size: 9, weight: .bold,
+             color: f >= 0.8 ? Theme.red : Theme.dim)
         let label = "\(Fmt.count(t.contextTokens)) / \(Fmt.count(limit))"
         let w = textWidth(label, size: 10, weight: .semibold)
         text(label, NSPoint(x: bounds.maxX - 9 - w, y: 15), size: 10, weight: .semibold, mono: true)
@@ -806,6 +807,28 @@ final class SessionView: TBView {
         (f > 0.85 ? Theme.orangeLight : Theme.orange).setStroke(); arc.stroke()
         text("SESSION 5 H · \(Fmt.clock(s.end))", NSPoint(x: 34, y: 15.5), size: 9, weight: .bold, color: Theme.dim)
         text("reset dans \(Fmt.duration(s.end.timeIntervalSinceNow))", NSPoint(x: 34, y: 1.5), size: 12, weight: .semibold)
+    }
+}
+
+/// Activité du jour : réponses de Claude et tokens.
+final class TodayView: TBView {
+    var snap = Snapshot() { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        card()
+        text("AUJOURD'HUI", NSPoint(x: 9, y: 15.5), size: 9, weight: .bold, color: Theme.dim)
+        let t = snap.today
+        text("\(Fmt.count(t.messages)) rép. · \(Fmt.count(t.tokens))", NSPoint(x: 9, y: 1.5), size: 12, weight: .semibold)
+    }
+}
+
+/// Modèle Claude utilisé dans la conversation en cours.
+final class ModelView: TBView {
+    var snap = Snapshot() { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        card()
+        text("MODÈLE", NSPoint(x: 9, y: 15.5), size: 9, weight: .bold, color: Theme.dim)
+        let m = snap.current?.model ?? snap.lastModel
+        text(m.isEmpty || m == "—" ? "—" : Fmt.model(m), NSPoint(x: 9, y: 1.5), size: 12, weight: .semibold, color: Theme.orangeLight)
     }
 }
 
@@ -902,7 +925,9 @@ final class BarController: NSObject, NSTouchBarDelegate {
     static let permNo = NSTouchBarItem.Identifier("fr.claudebar.permno")
     static let close = NSTouchBarItem.Identifier("fr.claudebar.close")
 
-    static let homePage: [NSTouchBarItem.Identifier] = [close, logo, status, context, session, quick1, quick2, openCmds]
+    static let today = NSTouchBarItem.Identifier("fr.claudebar.today")
+    static let modelInfo = NSTouchBarItem.Identifier("fr.claudebar.model")
+    static let homePage: [NSTouchBarItem.Identifier] = [close, logo, status, context, session, today, modelInfo, openCmds]
     static let cmdPage: [NSTouchBarItem.Identifier] = [close, back, target, cmdList]
     static let permPage: [NSTouchBarItem.Identifier] = [close, permInfo, permYes, permAlways, permNo]
 
@@ -910,9 +935,11 @@ final class BarController: NSObject, NSTouchBarDelegate {
     let commands = CommandStore()
     private var trayItem: NSCustomTouchBarItem!
     private let trayButton = NSButton(title: "", target: nil, action: nil)
-    private let statusView = StatusView(width: 255)
+    private let statusView = StatusView(width: 240)
+    private let todayView = TodayView(width: 150)
+    private let modelView = ModelView(width: 105)
     private let contextView = ContextView(width: 150)
-    private let sessionView = SessionView(width: 180)
+    private let sessionView = SessionView(width: 165)
     private let quickButtons = [NSButton(title: "", target: nil, action: nil), NSButton(title: "", target: nil, action: nil)]
     private let targetLabel = NSTextField(labelWithString: "")
     private let cmdStack = NSStackView()
@@ -943,6 +970,7 @@ final class BarController: NSObject, NSTouchBarDelegate {
             b.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         }
         statusView.onTap(#selector(bringClaudeToFront), target: self)
+        contextView.onTap(#selector(contextTapped), target: self)
 
         targetLabel.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
         targetLabel.textColor = Theme.dim
@@ -977,6 +1005,8 @@ final class BarController: NSObject, NSTouchBarDelegate {
         statusView.snap = s
         contextView.snap = s
         sessionView.snap = s
+        todayView.snap = s
+        modelView.snap = s
         var changed = commands.reloadIfNeeded()
         if s.frequent != frequent { frequent = s.frequent; changed = true }
         let wantCompact = s.contextRatio >= 0.8
@@ -1078,6 +1108,11 @@ final class BarController: NSObject, NSTouchBarDelegate {
     @objc func presentCommands() { showCommands(); present() }
     @objc private func showCommands() { updateTarget(); bar.defaultItemIdentifiers = Self.cmdPage }
     @objc private func showHome() { bar.defaultItemIdentifiers = Self.homePage }
+    /// Toucher la jauge de contexte quand elle est presque pleine lance /compact.
+    @objc private func contextTapped() {
+        guard snap.contextRatio >= 0.8 else { return }
+        _ = Typer.run(Command(label: "", text: "/compact"))
+    }
     /// Referme la barre et rend la Touch Bar normale (le bouton reste dans la bande de droite).
     @objc func dismiss() {
         if bar.defaultItemIdentifiers != Self.permPage { bar.defaultItemIdentifiers = Self.homePage }
@@ -1202,12 +1237,14 @@ final class BarController: NSObject, NSTouchBarDelegate {
         case Self.status: item.view = statusView
         case Self.context: item.view = contextView
         case Self.session: item.view = sessionView
+        case Self.today: item.view = todayView
+        case Self.modelInfo: item.view = modelView
         case Self.quick1: item.view = quickButtons[0]
         case Self.quick2: item.view = quickButtons[1]
         case Self.openCmds:
-            let b = NSButton(image: NSImage(systemSymbolName: "ellipsis.circle.fill", accessibilityDescription: "Commandes")!,
-                             target: self, action: #selector(showCommands))
+            let b = NSButton(title: "Commande", target: self, action: #selector(showCommands))
             b.bezelColor = Theme.orange
+            b.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
             item.view = b
         case Self.back:
             item.view = NSButton(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Retour")!,
