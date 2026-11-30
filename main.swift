@@ -962,6 +962,8 @@ final class BarController: NSObject, NSTouchBarDelegate {
         bar.delegate = self
         bar.defaultItemIdentifiers = Self.homePage
 
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(dismiss),
+                                                            name: NSNotification.Name("fr.claudebar.dismiss"), object: nil)
         // MacBar (l'autre app) peut demander d'ouvrir ClaudeBar
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(present),
                                                             name: NSNotification.Name("fr.claudebar.present"), object: nil)
@@ -986,6 +988,8 @@ final class BarController: NSObject, NSTouchBarDelegate {
 
     /// Appelé chaque seconde : fait vivre le statut et le compte à rebours.
     func tick() {
+        // Tant que notre barre est ouverte, on prévient MacBar de ne pas reprendre la bande
+        if bar.isVisible { Self.postToMacBar("fr.macbar.pause") }
         statusView.needsDisplay = true
         sessionView.needsDisplay = true
     }
@@ -1062,6 +1066,7 @@ final class BarController: NSObject, NSTouchBarDelegate {
     @objc func present() {
         debugLog("présentation de la barre (\(bar.defaultItemIdentifiers.count) éléments)")
         // macOS a besoin que notre bouton soit dans la bande pour ouvrir la barre : on le reprend le temps de l'ouverture
+        Self.postToMacBar("fr.macbar.pause")
         PrivateTouchBar.setControlStripPresence(Self.tray, true)
         PrivateTouchBar.present(bar, tray: Self.tray)
     }
@@ -1078,7 +1083,10 @@ final class BarController: NSObject, NSTouchBarDelegate {
     func giveStripBack() {
         guard !Self.wantsStrip else { return }
         PrivateTouchBar.setControlStripPresence(Self.tray, false)
-        DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("fr.macbar.reclaim"), object: nil,
+        Self.postToMacBar("fr.macbar.reclaim")
+    }
+    static func postToMacBar(_ name: String) {
+        DistributedNotificationCenter.default().postNotificationName(NSNotification.Name(name), object: nil,
                                                                      userInfo: nil, deliverImmediately: true)
     }
 
