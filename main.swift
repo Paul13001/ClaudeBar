@@ -904,12 +904,12 @@ final class BarController: NSObject, NSTouchBarDelegate {
     let bar = NSTouchBar()
     let commands = CommandStore()
     private var trayItem: NSCustomTouchBarItem!
-    private let trayButton = NSButton(title: "", target: nil, action: nil)
-    /// Bouton de MacBar, hébergé ici car macOS n'affiche le bouton que d'une seule app dans la bande de droite.
-    private let macButton = NSButton(title: "", target: nil, action: nil)
+    /// Bouton de la bande de droite : un seul contrôle (la bande ne transmet les touchers qu'à un contrôle),
+    /// coupé en deux quand MacBar tourne : ✳︎ ouvre ClaudeBar, la température ouvre MacBar.
+    private let trayControl = NSSegmentedControl()
+    private var macTitle: String?
+    private var macHot = false
     private var macLastSeen: Date?
-    private lazy var compactWidths: [NSLayoutConstraint] = [
-        trayButton.widthAnchor.constraint(equalToConstant: 26), macButton.widthAnchor.constraint(equalToConstant: 46)]
     private let statusView = StatusView(width: 255)
     private let contextView = ContextView(width: 150)
     private let sessionView = SessionView(width: 180)
@@ -927,18 +927,11 @@ final class BarController: NSObject, NSTouchBarDelegate {
     var onPermissionAnswered: (() -> Void)?
 
     func install() {
-        trayButton.target = self
-        trayButton.action = #selector(present)
-        trayButton.bezelColor = NSColor(white: 0.22, alpha: 1)
-        trayButton.imagePosition = .imageLeading
+        trayControl.trackingMode = .momentary
+        trayControl.target = self
+        trayControl.action = #selector(trayTapped(_:))
         trayItem = NSCustomTouchBarItem(identifier: Self.tray)
-        macButton.target = self
-        macButton.action = #selector(openMacBar)
-        macButton.bezelColor = NSColor(white: 0.22, alpha: 1)
-        macButton.isHidden = true
-        let trayStack = NSStackView(views: [trayButton, macButton])
-        trayStack.spacing = 2
-        trayItem.view = trayStack
+        trayItem.view = trayControl
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(macBarStatus(_:)),
                                                             name: NSNotification.Name("fr.macbar.status"), object: nil)
         updateTray()
@@ -1036,21 +1029,41 @@ final class BarController: NSObject, NSTouchBarDelegate {
     }
 
     private func updateTray() {
-        trayButton.image = sparkImage(size: 15, liveDot: snap.current?.isWorking == true && snap.isLive)
-        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        func title(_ s: String) { trayButton.attributedTitle = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: NSColor.white]) }
-        let compact = !macButton.isHidden
-        compactWidths.forEach { $0.isActive = compact }
-        if compact { trayButton.attributedTitle = NSAttributedString(string: "") }
-        if permission != nil {
-            trayButton.bezelColor = .systemOrange; if !compact { title(" 🔐 Autoriser ?") }; return
+        // Couleur du logo = état : jaune (autorisation), vert (fini), orange (normal)
+        var color = Theme.orange, label = ""
+        if permission != nil { color = .systemYellow; label = " 🔐 Autoriser ?" }
+        else if let until = finishedUntil, Date() < until { color = Theme.green; label = " ✓ fini" }
+        else if let s = snap.session { label = " " + Fmt.duration(s.end.timeIntervalSinceNow) }
+        let logo = sparkImage(size: 15, color: color, liveDot: snap.current?.isWorking == true && snap.isLive)
+        if let t = macTitle {
+            if trayControl.segmentCount != 2 { trayControl.segmentCount = 2 }
+            trayControl.setImage(logo, forSegment: 0); trayControl.setLabel("", forSegment: 0)
+            trayControl.setWidth(28, forSegment: 0)
+            trayControl.setImage(Self.textImage(t, color: macHot ? Theme.red : .white), forSegment: 1)
+            trayControl.setLabel("", forSegment: 1)
+            trayControl.setWidth(40, forSegment: 1)
+        } else {
+            if trayControl.segmentCount != 1 { trayControl.segmentCount = 1 }
+            trayControl.setImage(logo, forSegment: 0)
+            trayControl.setImageScaling(.scaleNone, forSegment: 0)
+            trayControl.setLabel(label, forSegment: 0)
+            trayControl.setWidth(0, forSegment: 0)
         }
-        if let until = finishedUntil, Date() < until {
-            trayButton.bezelColor = Theme.green.withAlphaComponent(0.45); if !compact { title(" ✓ fini") }; return
+    }
+
+    /// Petit texte coloré dessiné en image (les segments n'acceptent pas de couleur de texte).
+    private static func textImage(_ s: String, color: NSColor) -> NSImage {
+        let attr: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),
+                                                   .foregroundColor: color]
+        let size = (s as NSString).size(withAttributes: attr)
+        let img = NSImage(size: NSSize(width: ceil(size.width), height: ceil(size.height)), flipped: false) { _ in
+            (s as NSString).draw(at: .zero, withAttributes: attr); return true
         }
-        trayButton.bezelColor = NSColor(white: 0.22, alpha: 1)
-        if compact { return }
-        if let s = snap.session { title(" " + Fmt.duration(s.end.timeIntervalSinceNow)) } else { title("") }
+        return img
+    }
+
+    @objc private func trayTapped(_ sender: NSSegmentedControl) {
+        if sender.segmentCount == 2 && sender.selectedSegment == 1 { openMacBar() } else { present() }
     }
 
     @objc private func updateTarget() { targetLabel.stringValue = "→ \(Typer.frontApp)" }
@@ -1078,14 +1091,11 @@ final class BarController: NSObject, NSTouchBarDelegate {
         guard let title = (n.userInfo?["short"] ?? n.userInfo?["title"]) as? String else { return }
         macLastSeen = Date()
         let hot = n.userInfo?["hot"] as? Bool ?? false
-        macButton.bezelColor = hot ? Theme.red.withAlphaComponent(0.6) : NSColor(white: 0.22, alpha: 1)
-        macButton.attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: NSColor.white])
-        if macButton.isHidden { macButton.isHidden = false; updateTray() }
+        if title != macTitle || hot != macHot { macTitle = title; macHot = hot; updateTray() }
     }
     /// Cache le bouton 🌡 si MacBar ne donne plus de nouvelles.
     private func checkMacBar() {
-        if let t = macLastSeen, Date().timeIntervalSince(t) > 8 { macButton.isHidden = true; macLastSeen = nil; updateTray() }
+        if let t = macLastSeen, Date().timeIntervalSince(t) > 8 { macTitle = nil; macLastSeen = nil; updateTray() }
     }
     private static func postMacBar() {
         DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("fr.macbar.present"), object: nil,
@@ -1176,13 +1186,13 @@ final class BarController: NSObject, NSTouchBarDelegate {
 
     /// Fait clignoter le bouton ✳︎ en vert : Claude a fini.
     func celebrate() {
-        let normal = NSColor(white: 0.22, alpha: 1)
+        finishedUntil = Date().addingTimeInterval(120)
         for i in 0..<10 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.35) {
-                self.trayButton.bezelColor = i % 2 == 0 ? Theme.green : normal
+                self.trayControl.alphaValue = i % 2 == 0 ? 0.35 : 1
             }
         }
-        finishedUntil = Date().addingTimeInterval(120)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { self.trayControl.alphaValue = 1 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { self.updateTray() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 121) { self.updateTray() }
     }
