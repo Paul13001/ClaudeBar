@@ -7,6 +7,7 @@ import ImageIO
 import ServiceManagement
 import UserNotifications
 import Darwin
+import Carbon.HIToolbox
 
 // MARK: - Thème
 
@@ -867,6 +868,11 @@ enum PrivateTouchBar {
 
 // MARK: - Contrôleur Touch Bar
 
+enum HotKey {
+    static var ref: EventHotKeyRef?
+    static var onPress: (() -> Void)?
+}
+
 /// Journal de diagnostic : ~/.claudebar/log.txt
 func debugLog(_ s: String) {
     let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claudebar/log.txt")
@@ -895,7 +901,6 @@ final class BarController: NSObject, NSTouchBarDelegate {
     static let permAlways = NSTouchBarItem.Identifier("fr.claudebar.permalways")
     static let permNo = NSTouchBarItem.Identifier("fr.claudebar.permno")
     static let close = NSTouchBarItem.Identifier("fr.claudebar.close")
-    static let macbar = NSTouchBarItem.Identifier("fr.claudebar.macbar")
 
     static let homePage: [NSTouchBarItem.Identifier] = [close, logo, status, context, session, quick1, quick2, openCmds]
     static let cmdPage: [NSTouchBarItem.Identifier] = [close, back, target, cmdList]
@@ -904,12 +909,7 @@ final class BarController: NSObject, NSTouchBarDelegate {
     let bar = NSTouchBar()
     let commands = CommandStore()
     private var trayItem: NSCustomTouchBarItem!
-    /// Bouton de la bande de droite : un seul contrôle (la bande ne transmet les touchers qu'à un contrôle),
-    /// coupé en deux quand MacBar tourne : ✳︎ ouvre ClaudeBar, la température ouvre MacBar.
-    private let trayControl = NSSegmentedControl()
-    private var macTitle: String?
-    private var macHot = false
-    private var macLastSeen: Date?
+    private let trayButton = NSButton(title: "", target: nil, action: nil)
     private let statusView = StatusView(width: 255)
     private let contextView = ContextView(width: 150)
     private let sessionView = SessionView(width: 180)
@@ -927,13 +927,12 @@ final class BarController: NSObject, NSTouchBarDelegate {
     var onPermissionAnswered: (() -> Void)?
 
     func install() {
-        trayControl.trackingMode = .momentary
-        trayControl.target = self
-        trayControl.action = #selector(trayTapped(_:))
+        trayButton.target = self
+        trayButton.action = #selector(present)
+        trayButton.bezelColor = NSColor(white: 0.22, alpha: 1)
+        trayButton.imagePosition = .imageLeading
         trayItem = NSCustomTouchBarItem(identifier: Self.tray)
-        trayItem.view = trayControl
-        DistributedNotificationCenter.default().addObserver(self, selector: #selector(macBarStatus(_:)),
-                                                            name: NSNotification.Name("fr.macbar.status"), object: nil)
+        trayItem.view = trayButton
         updateTray()
 
         for (i, b) in quickButtons.enumerated() {
@@ -968,7 +967,7 @@ final class BarController: NSObject, NSTouchBarDelegate {
                                                             name: NSNotification.Name("fr.claudebar.present"), object: nil)
         PrivateTouchBar.showCloseBox(true)
         PrivateTouchBar.addSystemTrayItem(trayItem)
-        PrivateTouchBar.setControlStripPresence(Self.tray, true)
+        PrivateTouchBar.setControlStripPresence(Self.tray, Self.wantsStrip)
     }
 
     func update(_ s: Snapshot) {
@@ -982,12 +981,11 @@ final class BarController: NSObject, NSTouchBarDelegate {
         if wantCompact != compactMode { compactMode = wantCompact; changed = true }
         if changed { rebuildCommands() }
         updateTray()
-        PrivateTouchBar.setControlStripPresence(Self.tray, true)
+        if Self.wantsStrip { PrivateTouchBar.setControlStripPresence(Self.tray, true) }
     }
 
     /// Appelé chaque seconde : fait vivre le statut et le compte à rebours.
     func tick() {
-        checkMacBar()
         statusView.needsDisplay = true
         sessionView.needsDisplay = true
     }
@@ -1029,82 +1027,59 @@ final class BarController: NSObject, NSTouchBarDelegate {
     }
 
     private func updateTray() {
-        // Couleur du logo = état : jaune (autorisation), vert (fini), orange (normal)
-        var color = Theme.orange, label = ""
-        if permission != nil { color = .systemYellow; label = " 🔐 Autoriser ?" }
-        else if let until = finishedUntil, Date() < until { color = Theme.green; label = " ✓ fini" }
-        else if let s = snap.session { label = " " + Fmt.duration(s.end.timeIntervalSinceNow) }
-        let logo = sparkImage(size: 15, color: color, liveDot: snap.current?.isWorking == true && snap.isLive)
-        if let t = macTitle {
-            if trayControl.segmentCount != 2 { trayControl.segmentCount = 2 }
-            trayControl.setImage(logo, forSegment: 0); trayControl.setLabel("", forSegment: 0)
-            trayControl.setWidth(28, forSegment: 0)
-            trayControl.setImage(Self.textImage(t, color: macHot ? Theme.red : .white), forSegment: 1)
-            trayControl.setLabel("", forSegment: 1)
-            trayControl.setWidth(40, forSegment: 1)
-        } else {
-            if trayControl.segmentCount != 1 { trayControl.segmentCount = 1 }
-            trayControl.setImage(logo, forSegment: 0)
-            trayControl.setImageScaling(.scaleNone, forSegment: 0)
-            trayControl.setLabel(label, forSegment: 0)
-            trayControl.setWidth(0, forSegment: 0)
+        trayButton.image = sparkImage(size: 15, liveDot: snap.current?.isWorking == true && snap.isLive)
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        func title(_ s: String) { trayButton.attributedTitle = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: NSColor.white]) }
+        if permission != nil {
+            trayButton.bezelColor = .systemOrange; title(" 🔐 Autoriser ?"); return
         }
-    }
-
-    /// Petit texte coloré dessiné en image (les segments n'acceptent pas de couleur de texte).
-    private static func textImage(_ s: String, color: NSColor) -> NSImage {
-        let attr: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),
-                                                   .foregroundColor: color]
-        let size = (s as NSString).size(withAttributes: attr)
-        let img = NSImage(size: NSSize(width: ceil(size.width), height: ceil(size.height)), flipped: false) { _ in
-            (s as NSString).draw(at: .zero, withAttributes: attr); return true
+        if let until = finishedUntil, Date() < until {
+            trayButton.bezelColor = Theme.green.withAlphaComponent(0.45); title(" ✓ fini"); return
         }
-        return img
-    }
-
-    @objc private func trayTapped(_ sender: NSSegmentedControl) {
-        if sender.segmentCount == 2 && sender.selectedSegment == 1 { openMacBar() } else { present() }
+        trayButton.bezelColor = NSColor(white: 0.22, alpha: 1)
+        if let s = snap.session { title(" " + Fmt.duration(s.end.timeIntervalSinceNow)) } else { title("") }
     }
 
     @objc private func updateTarget() { targetLabel.stringValue = "→ \(Typer.frontApp)" }
 
+    /// macOS n'affiche le bouton que d'une seule app dans la bande de droite : on la laisse à MacBar si elle tourne.
+    static var wantsStrip: Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "fr.macbar.app").isEmpty
+    }
+
+    /// Raccourci global ⌃⌥C pour ouvrir ClaudeBar sur la Touch Bar (pas besoin d'autorisation).
+    func installHotKey() {
+        HotKey.onPress = { [weak self] in self?.present() }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            DispatchQueue.main.async { HotKey.onPress?() }
+            return noErr
+        }, 1, &spec, nil, nil)
+        let id = EventHotKeyID(signature: OSType(0x434C4252), id: 1) // 'CLBR'
+        RegisterEventHotKey(UInt32(kVK_ANSI_C), UInt32(controlKey | optionKey), id, GetApplicationEventTarget(), 0, &HotKey.ref)
+    }
+
     @objc func present() {
         debugLog("présentation de la barre (\(bar.defaultItemIdentifiers.count) éléments)")
+        // macOS a besoin que notre bouton soit dans la bande pour ouvrir la barre : on le reprend le temps de l'ouverture
+        PrivateTouchBar.setControlStripPresence(Self.tray, true)
         PrivateTouchBar.present(bar, tray: Self.tray)
     }
     @objc func presentCommands() { showCommands(); present() }
     @objc private func showCommands() { updateTarget(); bar.defaultItemIdentifiers = Self.cmdPage }
     @objc private func showHome() { bar.defaultItemIdentifiers = Self.homePage }
-    /// Passe à MacBar (une seule app peut avoir son bouton dans la bande de droite).
-    @objc private func openMacBar() {
-        if NSRunningApplication.runningApplications(withBundleIdentifier: "fr.macbar.app").isEmpty {
-            let url = URL(fileURLWithPath: "/Applications/MacBar.app")
-            guard FileManager.default.fileExists(atPath: url.path) else { NSSound.beep(); return }
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Self.postMacBar() }
-        } else {
-            Self.postMacBar()
-        }
-    }
-    /// MacBar envoie son résumé (« 48° · 12 % ») toutes les 2 s.
-    @objc private func macBarStatus(_ n: Notification) {
-        guard let title = (n.userInfo?["short"] ?? n.userInfo?["title"]) as? String else { return }
-        macLastSeen = Date()
-        let hot = n.userInfo?["hot"] as? Bool ?? false
-        if title != macTitle || hot != macHot { macTitle = title; macHot = hot; updateTray() }
-    }
-    /// Cache le bouton 🌡 si MacBar ne donne plus de nouvelles.
-    private func checkMacBar() {
-        if let t = macLastSeen, Date().timeIntervalSince(t) > 8 { macTitle = nil; macLastSeen = nil; updateTray() }
-    }
-    private static func postMacBar() {
-        DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("fr.macbar.present"), object: nil,
-                                                                     userInfo: nil, deliverImmediately: true)
-    }
     /// Referme la barre et rend la Touch Bar normale (le bouton reste dans la bande de droite).
     @objc func dismiss() {
         if bar.defaultItemIdentifiers != Self.permPage { bar.defaultItemIdentifiers = Self.homePage }
         PrivateTouchBar.minimize(bar)
+        giveStripBack()
+    }
+    /// Rend la bande de droite à MacBar après avoir fermé la barre.
+    func giveStripBack() {
+        guard !Self.wantsStrip else { return }
+        PrivateTouchBar.setControlStripPresence(Self.tray, false)
+        DistributedNotificationCenter.default().postNotificationName(NSNotification.Name("fr.macbar.reclaim"), object: nil,
+                                                                     userInfo: nil, deliverImmediately: true)
     }
 
     /// Toucher le statut ramène au premier plan l'app où tu parles à Claude.
@@ -1170,6 +1145,7 @@ final class BarController: NSObject, NSTouchBarDelegate {
         if bar.defaultItemIdentifiers == Self.permPage {
             bar.defaultItemIdentifiers = Self.homePage
             PrivateTouchBar.minimize(bar)
+            giveStripBack()
         }
         updateTray()
     }
@@ -1186,13 +1162,13 @@ final class BarController: NSObject, NSTouchBarDelegate {
 
     /// Fait clignoter le bouton ✳︎ en vert : Claude a fini.
     func celebrate() {
-        finishedUntil = Date().addingTimeInterval(120)
+        let normal = NSColor(white: 0.22, alpha: 1)
         for i in 0..<10 {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.35) {
-                self.trayControl.alphaValue = i % 2 == 0 ? 0.35 : 1
+                self.trayButton.bezelColor = i % 2 == 0 ? Theme.green : normal
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { self.trayControl.alphaValue = 1 }
+        finishedUntil = Date().addingTimeInterval(120)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) { self.updateTray() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 121) { self.updateTray() }
     }
@@ -1378,7 +1354,7 @@ final class MenuController: NSObject, NSMenuDelegate {
         alertItem.submenu = am
         menu.addItem(alertItem)
 
-        let show = NSMenuItem(title: "Ouvrir sur la Touch Bar", action: #selector(showBar), keyEquivalent: "t")
+        let show = NSMenuItem(title: "Ouvrir sur la Touch Bar  (⌃⌥C)", action: #selector(showBar), keyEquivalent: "t")
         show.target = self; menu.addItem(show)
         let ref = NSMenuItem(title: "Rafraîchir", action: #selector(refresh), keyEquivalent: "r")
         ref.target = self; menu.addItem(ref)
@@ -1682,6 +1658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Prefs.register()
         notifier.setup()
         bar.install()
+        bar.installHotKey()
         menu.install()
         menu.onTestAlert = { [weak self] in self?.notifier.test(); self?.bar.celebrate() }
         menu.onTestPermission = {
