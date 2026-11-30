@@ -894,10 +894,11 @@ final class BarController: NSObject, NSTouchBarDelegate {
     static let permYes = NSTouchBarItem.Identifier("fr.claudebar.permyes")
     static let permAlways = NSTouchBarItem.Identifier("fr.claudebar.permalways")
     static let permNo = NSTouchBarItem.Identifier("fr.claudebar.permno")
+    static let close = NSTouchBarItem.Identifier("fr.claudebar.close")
 
-    static let homePage: [NSTouchBarItem.Identifier] = [logo, status, context, session, quick1, quick2, openCmds]
-    static let cmdPage: [NSTouchBarItem.Identifier] = [back, target, cmdList]
-    static let permPage: [NSTouchBarItem.Identifier] = [permInfo, permYes, permAlways, permNo]
+    static let homePage: [NSTouchBarItem.Identifier] = [close, logo, status, context, session, quick1, quick2, openCmds]
+    static let cmdPage: [NSTouchBarItem.Identifier] = [close, back, target, cmdList]
+    static let permPage: [NSTouchBarItem.Identifier] = [close, permInfo, permYes, permAlways, permNo]
 
     let bar = NSTouchBar()
     let commands = CommandStore()
@@ -1039,6 +1040,11 @@ final class BarController: NSObject, NSTouchBarDelegate {
     @objc func presentCommands() { showCommands(); present() }
     @objc private func showCommands() { updateTarget(); bar.defaultItemIdentifiers = Self.cmdPage }
     @objc private func showHome() { bar.defaultItemIdentifiers = Self.homePage }
+    /// Referme la barre et rend la Touch Bar normale (le bouton reste dans la bande de droite).
+    @objc func dismiss() {
+        if bar.defaultItemIdentifiers != Self.permPage { bar.defaultItemIdentifiers = Self.homePage }
+        PrivateTouchBar.minimize(bar)
+    }
 
     /// Toucher le statut ramène au premier plan l'app où tu parles à Claude.
     @objc private func bringClaudeToFront() {
@@ -1133,6 +1139,12 @@ final class BarController: NSObject, NSTouchBarDelegate {
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier id: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
         let item = NSCustomTouchBarItem(identifier: id)
         switch id {
+        case Self.close:
+            let b = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Fermer")!,
+                             target: self, action: #selector(dismiss))
+            b.bezelColor = NSColor(white: 0.30, alpha: 1)
+            b.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            item.view = b
         case Self.logo:
             let b = NSButton(image: sparkImage(size: 20), target: self, action: #selector(bringClaudeToFront))
             b.isBordered = false
